@@ -11139,6 +11139,81 @@ def test_scip_confirms_adds_and_contradicts_edges(tmp_path, monkeypatch):
     assert resolve._resolved(nodes, edges).precision is None
 
 
+def test_scip_reader_reads_what_the_index_says_of_a_symbol(tmp_path):
+    from graphlore import scip
+
+    (tmp_path / "m.py").write_text(
+        "class Base:\n    def run(self):\n        pass\n\n\n"
+        "class Impl(Base):\n    def run(self):\n        unused = 1\n", encoding="utf-8")
+    sym = "scip-python python demo 1 `m`/"
+    ext = "scip-python python typing 3.12 `typing`/Protocol#"
+
+    def info(symbol, kind=0, doc=(), rels=(), name="", sig=None, owner=""):
+        out = _pb(1, symbol) + b"".join(_pb(3, d) for d in doc) + b"".join(_pb(4, r) for r in rels)
+        out += (_pb(5, kind) if kind else b"") + (_pb(6, name) if name else b"")
+        if sig:
+            out += _pb(7, _pb(4, sig[0]) + _pb(5, sig[1]))
+        return out + (_pb(8, owner) if owner else b"")
+
+    diag = _pb(1, 2) + _pb(2, "W0612") + _pb(3, "unused variable") + _pb(4, "pyright") + _pb(5, [1])
+    occs = [
+        # the typed enclosing range of a definition, then the packed one
+        _scip_occ([1, 8, 11], sym + "Base#run().", roles=1)
+        + _pb(11, _pb(1, 1) + _pb(2, 4) + _pb(3, 2) + _pb(4, 12)),
+        _scip_occ([6, 8, 11], sym + "Impl#run().", roles=1) + _pb(7, [6, 4, 7, 18]),
+        _scip_occ([5, 11, 15], sym + "Base#", roles=8)
+        + _pb(10, _pb(1, 5) + _pb(2, 0) + _pb(3, 17)),
+        _scip_occ([7, 8, 14], "local 0", roles=1 | 4) + _pb(6, diag),
+    ]
+    doc = (_pb(1, "m.py") + b"".join(_pb(2, o) for o in occs) + _pb(4, "python")
+           + _pb(3, info(sym + "Base#run().", kind=26, doc=["Run it.", "More."], name="run",
+                         sig=("python", "def run(self) -> None")))
+           + _pb(3, info(sym + "Impl#run().", kind=26, rels=[
+               _pb(1, sym + "Base#run().") + _pb(2, 1) + _pb(3, 1),
+               _pb(3, 1)]))                                    # names no symbol: left out
+           + _pb(3, info(sym + "Impl#", kind=7, rels=[_pb(1, ext) + _pb(4, 1) + _pb(5, 1)]))
+           + _pb(3, info("local 0", kind=61, name="unused", owner=sym + "Impl#run().")))
+    meta = _pb(2, _pb(1, "scip-test") + _pb(2, "0.9")) + _pb(3, tmp_path.as_uri())
+    data = (_pb(1, meta) + _pb(2, doc)
+            + _pb(3, info(ext, kind=42, doc=["A protocol."]))
+            + _pb(3, info(sym + "Impl#", kind=21)))            # the project's own is kept
+    idx = scip.Index()
+    scip.read_index(data, tmp_path, idx, "index.scip")
+
+    assert idx.tool_versions == {"scip-test": "0.9"} and idx.languages == {"m.py": "python"}
+    assert idx.spans == {sym + "Base#run().": ("m.py", 2, 3), sym + "Impl#run().": ("m.py", 7, 8)}
+    base = idx.symbols[sym + "Base#run()."]
+    assert (base.kind, base.display_name, base.documentation, base.file, base.external) == (
+        "Method", "run", ["Run it.", "More."], "m.py", False)
+    assert (base.signature, base.signature_language) == ("def run(self) -> None", "python")
+    (rel,) = idx.symbols[sym + "Impl#run()."].relationships
+    assert (rel.symbol, rel.reference, rel.implementation, rel.type_definition, rel.definition) == (
+        sym + "Base#run().", True, True, False, False)
+    assert idx.implemented_by(sym + "Base#run().") == [sym + "Impl#run()."]
+    assert idx.implemented_by(sym + "Impl#run().") == []
+    impl = idx.symbols[sym + "Impl#"]
+    assert impl.kind == "Class" and not impl.external
+    assert (impl.relationships[0].type_definition, impl.relationships[0].definition) == (True, True)
+    outside = idx.symbols[ext]
+    assert outside.external and outside.kind == "Protocol" and outside.file == ""
+    assert scip.package(ext) == ("python", "typing", "3.12")
+    assert scip.package("scip-go gomod . . `x`/f().") == ("gomod", "", "")
+    assert scip.package("local 3") == ("", "", "")
+    # a local symbol is no symbol of the project, but what the compiler said of it is kept
+    assert "local 0" not in idx.symbols and "local 0" not in idx.defs
+    (d,) = idx.diagnostics
+    assert (d.file, d.line, d.symbol, d.severity, d.code, d.message, d.source, d.tags) == (
+        "m.py", 8, "local 0", "warning", "W0612", "unused variable", "pyright", ("unnecessary",))
+    (use,) = idx.refs
+    assert use.enclosing == (6, 6) and use.reads and not use.writes
+    # an index that says none of this reads as before
+    plain = scip.Index()
+    write = _scip_occ([5, 11, 15], sym + "Base#", roles=4)
+    scip.read_index(_scip_index(tmp_path, {"m.py": [write]}), tmp_path, plain, "plain")
+    assert plain.refs[0].enclosing is None and plain.refs[0].writes
+    assert not (plain.symbols or plain.spans or plain.diagnostics or plain.languages)
+
+
 def test_scip_paths_follow_the_index_s_project_root(tmp_path):
     from graphlore import scip
 

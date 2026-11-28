@@ -8,6 +8,13 @@ occurrence of a symbol with its range and roles (definition, import, read,
 write). graphlore reads it to check its own graph against a compiler's answer
 (``resolve._precise``); it never runs an indexer and never reaches the network.
 
+Beside the occurrences, ``Index`` holds what the index says of each symbol
+(``symbols``: kind, display name, signature, documentation, relationships such
+as "implements", for the project's symbols and the external ones), the lines a
+definition spans (``spans``), each document's language and the diagnostics the
+indexer attached. An indexer fills only some of these: an empty field is "not
+said", never "no". Local symbols (``local 3``) are read only for diagnostics.
+
 Which files: ``GRAPHLORE_SCIP`` — ``auto`` (the default: ``index.scip`` at the
 project root or in the output directory, when there is one), ``off``, or a
 comma-separated list of paths inside the project. The protobuf is decoded here
@@ -35,6 +42,29 @@ GENERATED = 0x10
 TEST = 0x20
 FORWARD_DEFINITION = 0x40
 
+# SymbolInformation.Kind (scip.proto)
+KINDS = {
+    0: "UnspecifiedKind", 1: "Array", 2: "Assertion", 3: "AssociatedType", 4: "Attribute",
+    5: "Axiom", 6: "Boolean", 7: "Class", 8: "Constant", 9: "Constructor", 10: "DataFamily",
+    11: "Enum", 12: "EnumMember", 13: "Event", 14: "Fact", 15: "Field", 16: "File",
+    17: "Function", 18: "Getter", 19: "Grammar", 20: "Instance", 21: "Interface", 22: "Key",
+    23: "Lang", 24: "Lemma", 25: "Macro", 26: "Method", 27: "MethodReceiver", 28: "Message",
+    29: "Module", 30: "Namespace", 31: "Null", 32: "Number", 33: "Object", 34: "Operator",
+    35: "Package", 36: "PackageObject", 37: "Parameter", 38: "ParameterLabel", 39: "Pattern",
+    40: "Predicate", 41: "Property", 42: "Protocol", 43: "Quasiquoter", 44: "SelfParameter",
+    45: "Setter", 46: "Signature", 47: "Subscript", 48: "String", 49: "Struct", 50: "Tactic",
+    51: "Theorem", 52: "ThisParameter", 53: "Trait", 54: "Type", 55: "TypeAlias",
+    56: "TypeClass", 57: "TypeFamily", 58: "TypeParameter", 59: "Union", 60: "Value",
+    61: "Variable", 62: "Contract", 63: "Error", 64: "Library", 65: "Modifier",
+    66: "AbstractMethod", 67: "MethodSpecification", 68: "ProtocolMethod",
+    69: "PureVirtualMethod", 70: "TraitMethod", 71: "TypeClassMethod", 72: "Accessor",
+    73: "Delegate", 74: "MethodAlias", 75: "SingletonClass", 76: "SingletonMethod",
+    77: "StaticDataMember", 78: "StaticEvent", 79: "StaticField", 80: "StaticMethod",
+    81: "StaticProperty", 82: "StaticVariable", 84: "Extension", 85: "Mixin", 86: "Concept",
+}
+SEVERITIES = {1: "error", 2: "warning", 3: "information", 4: "hint"}
+DIAGNOSTIC_TAGS = {1: "unnecessary", 2: "deprecated"}
+
 DEFAULT_NAME = "index.scip"
 # an index larger than this is not read: decoding it in Python would take minutes
 MAX_BYTES = 512 * 1024 * 1024
@@ -49,6 +79,61 @@ class Occurrence:
     end_char: int
     symbol: str
     roles: int
+    # 1-based first and last line of the expression around the use, when the
+    # indexer gives one
+    enclosing: tuple[int, int] | None = None
+
+    @property
+    def writes(self) -> bool:
+        return bool(self.roles & WRITE)
+
+    @property
+    def reads(self) -> bool:
+        return bool(self.roles & READ)
+
+
+@dataclass
+class Relationship:
+    """What a symbol is to another: ``implementation`` (it implements or
+    overrides it), ``type_definition`` (it is of that type), ``reference`` /
+    ``definition`` (finding the one's uses or definition should give the
+    other's too)."""
+    symbol: str
+    reference: bool = False
+    implementation: bool = False
+    type_definition: bool = False
+    definition: bool = False
+
+
+@dataclass
+class Symbol:
+    """A ``SymbolInformation``: what the index says of a symbol beyond where it
+    is written. ``kind`` is a name of ``KINDS`` ("" when the indexer gave none),
+    ``external`` a symbol of another package."""
+    symbol: str
+    kind: str = ""
+    display_name: str = ""
+    signature: str = ""
+    signature_language: str = ""
+    documentation: list[str] = field(default_factory=list)
+    relationships: list[Relationship] = field(default_factory=list)
+    enclosing_symbol: str = ""
+    external: bool = False
+    file: str = ""
+
+
+@dataclass
+class Diagnostic:
+    """What the indexer's compiler said at an occurrence: 1-based line, the
+    symbol there ("" or a local one included)."""
+    file: str
+    line: int
+    symbol: str
+    severity: str = ""
+    code: str = ""
+    message: str = ""
+    source: str = ""
+    tags: tuple[str, ...] = ()
 
 
 @dataclass
@@ -56,10 +141,21 @@ class Index:
     """What the index files say, paths relative to the project directory."""
     sources: list[str] = field(default_factory=list)
     tools: list[str] = field(default_factory=list)
+    # tool name -> the version it reports
+    tool_versions: dict[str, str] = field(default_factory=dict)
     documents: int = 0
     # symbol -> (file, 1-based line) of its first definition in the project
     defs: dict[str, tuple[str, int]] = field(default_factory=dict)
     refs: list[Occurrence] = field(default_factory=list)
+    # symbol -> (file, 1-based first line, last line) of that definition's
+    # whole node (documentation and decorators included), when the indexer says
+    spans: dict[str, tuple[str, int, int]] = field(default_factory=dict)
+    # symbol -> what the index says of it; the project's own before an
+    # external one of the same name
+    symbols: dict[str, Symbol] = field(default_factory=dict)
+    # file -> the language the indexer names for it
+    languages: dict[str, str] = field(default_factory=dict)
+    diagnostics: list[Diagnostic] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     # uses left out because the source text at their range is not the name of
     # their symbol: an indexer's slip (scip-python binds a name re-exported by a
@@ -68,6 +164,18 @@ class Index:
     mismatched: int = 0
     _by_descriptor: dict[str, list[tuple[str, tuple[str, int]]]] | None = field(
         default=None, repr=False)
+    _implemented_by: dict[str, list[str]] | None = field(default=None, repr=False)
+
+    def implemented_by(self, symbol: str) -> list[str]:
+        """The symbols whose relationships say they implement or override this
+        one, in the order the index gives them."""
+        if self._implemented_by is None:
+            self._implemented_by = {}
+            for sym, info in self.symbols.items():
+                for r in info.relationships:
+                    if r.implementation:
+                        self._implemented_by.setdefault(r.symbol, []).append(sym)
+        return self._implemented_by.get(symbol, [])
 
     def def_of(self, symbol: str) -> tuple[str, int] | None:
         """Where a symbol is defined in the project: by the symbol itself, else
@@ -168,6 +276,93 @@ def _range(occ_fields: list[tuple[int, int, object]]) -> tuple[int, int, int] | 
     return None
 
 
+def _lines_of(nums: list[int]) -> tuple[int, int] | None:
+    if len(nums) == 3:
+        return nums[0], nums[0]
+    if len(nums) == 4:
+        return nums[0], nums[2]
+    return None
+
+
+def _enclosing(occ_fields: list[tuple[int, int, object]]) -> tuple[int, int] | None:
+    """(1-based first line, last line) of an occurrence's enclosing range: the
+    typed ones first (fields 10, 11), then the packed one (field 7)."""
+    legacy: list[int] = []
+    for num, wire, v in occ_fields:
+        if num in (10, 11) and wire == 2:
+            parts = {k: _int32(x) for k, w, x in _fields(v) if w == 0}  # type: ignore[arg-type]
+            start = parts.get(1, 0)
+            end = start if num == 10 else parts.get(3, start)
+            return (start + 1, end + 1) if 0 <= start <= end else None
+        if num == 7:
+            if wire == 2:
+                legacy += _packed(v)  # type: ignore[arg-type]
+            elif wire == 0:
+                legacy.append(_int32(v))  # type: ignore[arg-type]
+    got = _lines_of(legacy)
+    return (got[0] + 1, got[1] + 1) if got and 0 <= got[0] <= got[1] else None
+
+
+def _symbol_info(buf: bytes, external: bool = False, file: str = "") -> Symbol | None:
+    """A ``SymbolInformation`` message; None for one that names no symbol."""
+    out = Symbol("", external=external, file=file)
+    for num, wire, v in _fields(buf):
+        if wire == 0:
+            if num == 5:
+                out.kind = KINDS.get(int(v), "") if v else ""  # type: ignore[call-overload]
+            continue
+        if num == 1:
+            out.symbol = _str(v)
+        elif num == 3:
+            out.documentation.append(_str(v))
+        elif num == 4:
+            rel = Relationship("")
+            for k, w, x in _fields(v):  # type: ignore[arg-type]
+                if k == 1 and w == 2:
+                    rel.symbol = _str(x)
+                elif w == 0 and x:
+                    if k == 2:
+                        rel.reference = True
+                    elif k == 3:
+                        rel.implementation = True
+                    elif k == 4:
+                        rel.type_definition = True
+                    elif k == 5:
+                        rel.definition = True
+            if rel.symbol:
+                out.relationships.append(rel)
+        elif num == 6:
+            out.display_name = _str(v)
+        elif num == 7:
+            for k, w, x in _fields(v):  # type: ignore[arg-type]
+                if k == 4 and w == 2:
+                    out.signature_language = _str(x)
+                elif k == 5 and w == 2:
+                    out.signature = _str(x)
+        elif num == 8:
+            out.enclosing_symbol = _str(v)
+    return out if out.symbol else None
+
+
+def _diagnostic(buf: bytes, file: str, line: int, symbol: str) -> Diagnostic:
+    out = Diagnostic(file, line, symbol)
+    tags: list[str] = []
+    for num, wire, v in _fields(buf):
+        if num == 1 and wire == 0:
+            out.severity = SEVERITIES.get(int(v), "")  # type: ignore[call-overload]
+        elif num == 2 and wire == 2:
+            out.code = _str(v)
+        elif num == 3 and wire == 2:
+            out.message = _str(v)
+        elif num == 4 and wire == 2:
+            out.source = _str(v)
+        elif num == 5:
+            nums = _packed(v) if wire == 2 else [int(v)]  # type: ignore[arg-type,call-overload]
+            tags += [DIAGNOSTIC_TAGS[n] for n in nums if n in DIAGNOSTIC_TAGS]
+    out.tags = tuple(tags)
+    return out
+
+
 def _str(v: object) -> str:
     return v.decode("utf-8", "replace") if isinstance(v, bytes) else ""
 
@@ -201,6 +396,7 @@ def read_index(data: bytes, project: Path, into: Index, source: str) -> None:
     """Add what one encoded ``Index`` message says to ``into``."""
     prefix = ""
     docs: list[bytes] = []
+    external: list[bytes] = []
     for num, wire, v in _fields(data):
         if num == 1 and wire == 2:  # Metadata
             for m, w, x in _fields(v):  # type: ignore[arg-type]
@@ -217,25 +413,40 @@ def read_index(data: bytes, project: Path, into: Index, source: str) -> None:
                     else:
                         prefix = got
                 elif m == 2 and w == 2:
-                    name = next((_str(y) for k, wy, y in _fields(x) if k == 1 and wy == 2), "")  # type: ignore[arg-type]
+                    tool = {k: _str(y) for k, wy, y in _fields(x) if wy == 2 and k in (1, 2)}  # type: ignore[arg-type]
+                    name = tool.get(1, "")
                     if name and name not in into.tools:
                         into.tools.append(name)
+                    if name and tool.get(2):
+                        into.tool_versions.setdefault(name, tool[2])
         elif num == 2 and wire == 2:
             docs.append(v)  # type: ignore[arg-type]
+        elif num == 3 and wire == 2:
+            external.append(v)  # type: ignore[arg-type]
     for doc in docs:
         _read_document(doc, prefix, into, project)
+    for buf in external:
+        info = _symbol_info(buf, external=True)
+        if info is not None and not info.symbol.startswith("local "):
+            into.symbols.setdefault(info.symbol, info)
     into.sources.append(source)
 
 
 def _read_document(doc: bytes, prefix: str, into: Index, project: Path) -> None:
     rel = ""
     occs: list[bytes] = []
+    infos: list[bytes] = []
+    language = ""
     encoding = 0
     for num, wire, v in _fields(doc):
         if num == 1 and wire == 2:
             rel = _str(v)
         elif num == 2 and wire == 2:
             occs.append(v)  # type: ignore[arg-type]
+        elif num == 3 and wire == 2:
+            infos.append(v)  # type: ignore[arg-type]
+        elif num == 4 and wire == 2:
+            language = _str(v)
         elif num == 6 and wire == 0:
             encoding = int(v)  # type: ignore[call-overload]
     rel = rel.lstrip("./").replace("\\", "/")
@@ -252,6 +463,15 @@ def _read_document(doc: bytes, prefix: str, into: Index, project: Path) -> None:
     else:
         rel = prefix + rel
     into.documents += 1
+    if language:
+        into.languages[rel] = language
+    for buf in infos:
+        info = _symbol_info(buf, file=rel)
+        if info is None or info.symbol.startswith("local "):
+            continue
+        had = into.symbols.get(info.symbol)
+        if had is None or had.external:
+            into.symbols[info.symbol] = info
     lines = _lines(project / rel)
     for occ in occs:
         fs = list(_fields(occ))
@@ -259,16 +479,23 @@ def _read_document(doc: bytes, prefix: str, into: Index, project: Path) -> None:
         if rng is None:
             continue
         symbol = next((_str(v) for n, w, v in fs if n == 2 and w == 2), "")
+        line, char, end = rng
+        for n, w, v in fs:
+            if n == 6 and w == 2:
+                into.diagnostics.append(_diagnostic(v, rel, line + 1, symbol))  # type: ignore[arg-type]
         if not symbol or symbol.startswith("local "):
             continue
         roles = next((int(v) for n, w, v in fs if n == 3 and w == 0), 0)  # type: ignore[call-overload]
-        line, char, end = rng
+        around = _enclosing(fs)
         if roles & DEFINITION:
-            into.defs.setdefault(symbol, (rel, line + 1))
+            if symbol not in into.defs:
+                into.defs[symbol] = (rel, line + 1)
+                if around is not None:
+                    into.spans[symbol] = (rel, around[0], around[1])
         elif lines is not None and not _names(lines, line, char, end, encoding, symbol):
             into.mismatched += 1
         else:
-            into.refs.append(Occurrence(rel, line + 1, char, end, symbol, roles))
+            into.refs.append(Occurrence(rel, line + 1, char, end, symbol, roles, around))
 
 
 def _lines(path: Path) -> list[str] | None:
@@ -319,6 +546,17 @@ def descriptor(symbol: str) -> str:
     ``` `click.utils`/echo().``` ("" for a local symbol)."""
     parts = symbol.split(" ", 4)
     return parts[4] if len(parts) == 5 and not symbol.startswith("local ") else ""
+
+
+def package(symbol: str) -> tuple[str, str, str]:
+    """(manager, name, version) of the package a global symbol belongs to:
+    ``scip-python python click 8.5.0 …`` is ``("python", "click", "8.5.0")``;
+    a part the indexer left out (``.``) is "", a local symbol all three."""
+    parts = symbol.split(" ", 4)
+    if len(parts) != 5 or symbol.startswith("local "):
+        return "", "", ""
+    manager, name, version = ("" if p == "." else p for p in parts[1:4])
+    return manager, name, version
 
 
 def _module_and_rest(desc: str) -> tuple[str, str]:

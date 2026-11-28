@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+- **The SCIP reader keeps what an index says of a symbol** (`scip.py`), beside
+  where it is written: `Index.symbols` (kind, display name, signature,
+  documentation, relationships such as "implements", the enclosing symbol; the
+  project's symbols and the external ones, `Index.implemented_by` for the
+  reverse), `Index.spans` (the lines a definition's node covers),
+  `Index.languages`, `Index.diagnostics` (what the indexer's compiler said at
+  an occurrence, a local symbol's included), `Index.tool_versions`, a use's
+  `enclosing` lines and `reads` / `writes`, and `scip.package(symbol)`
+  (manager, name, version). No tool reads these yet and the edges the tools
+  walk are unchanged; an indexer fills only some of the fields.
+
 ## [0.8.0] - 2026-11-24
 
 ### Added
