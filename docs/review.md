@@ -76,7 +76,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0          # the base commit's history
-      - uses: yasinyaman/graphlore@v0.8.0
+      - uses: yasinyaman/graphlore@v0.9.0
         with:
           fail-on: cycle,layer    # optional; empty reports only
 ```
@@ -104,7 +104,7 @@ graphlore-review:
   variables:
     GIT_DEPTH: 0
   script:
-    - pip install "graphlore[engine]==0.8.0"
+    - pip install "graphlore[engine]==0.9.0"
     - git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
     - graphlore review --base "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" --output review.md --fail-on cycle
   artifacts:

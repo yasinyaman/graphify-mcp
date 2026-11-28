@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-28
+
 ### Added
 - **Precise mode in PHP, Scala and Kotlin** (`conformance.py --scip`):
   scip-php (a `composer.json`, a commit and an install per case), Scala 3's
@@ -293,6 +295,10 @@ All notable changes to this project are documented here. The format is based on
   the same bytes twice).
 
 ### Changed
+- **graphlore needs `graphlore-engine` 0.5.80** (`>=0.5.80,<0.6`): the
+  rules, the incremental resolution and the `graphlore-out/` labels file of
+  this release are the engine's, and 0.5.79 reads a large literal in
+  quadratic time.
 - **Native engine: a full build of kubernetes takes 67 s instead of 117 s**
   (`docs/native-engine.md`, "Build time"). The files' references are resolved
   by several workers, one per thousand files to resolve, each with a project
