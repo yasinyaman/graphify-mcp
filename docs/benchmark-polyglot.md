@@ -268,9 +268,14 @@ Tool status over the 31 repositories × 32 tools:
 before 881 ok, 76 empty, 31 crashed; after 944 ok,
 48 empty, 0 crashed. "Empty" is a valid answer with nothing in it
 (`routes` on a library, `package_apis` on a language it does not read, `impact`
-on a node nothing depends on). `graphlore_add` is not counted: it fetches a URL,
-so it is only called with one it must refuse. The `SLOW` rows are
+on a node nothing depends on). `graphlore_add` was not counted: it fetched a URL,
+so it was only called with one it had to refuse. The `SLOW` rows are
 6 `graphlore_build` calls (graphify's own extraction time).
+
+Two of these the audit no longer has. `graphlore_add` went with graphify in
+0.9.0, and the audit does not call it. `IMPORTS-REJECTED` cannot fire: the
+import check rejects no edge any more, and what it cannot judge is kept and
+counted as `unclassified` (`IMPORTS-UNCLASSIFIED` reads that count).
 
 `benchmarks/multilang.py`, re-run before and after on the six repositories it
 covers: span-join precision is unchanged for Python, JS/TS, Go, Java and Rust,

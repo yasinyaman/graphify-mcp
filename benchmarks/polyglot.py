@@ -990,23 +990,15 @@ def check_languages(a: Audit, sub: Subject, repo: dict[str, Any]) -> None:
     kinds: dict[str, Counter[str]] = defaultdict(Counter)
     for sf, _tf, _e, _dst, kind in s._file_import_edges(sub.nodes, sub.edges, checker.kind):
         kinds[_ext(sf)][kind] += 1
-    for row in checker.rejected:
-        # graphify links `import x from "pkg"` to the package.json that declares
-        # pkg: rejecting that is the checker doing its job, so it is counted apart
-        manifest = str(row.get("to_file", "")).endswith("package.json")
-        kinds[_ext(str(row.get("from_file", "")))][
-            "rejected_manifest" if manifest else "rejected"] += 1
+    # no edge is rejected any more: what the checker cannot judge is kept and
+    # counted here as `unclassified`
     m["imports"] = {ext: dict(c) for ext, c in kinds.items()}
     for ext, c in kinds.items():
-        total = sum(v for k, v in c.items() if not k.startswith("rejected"))
+        total = sum(c.values())
         if total >= 10 and c.get("unclassified", 0) == total:
             a.finding("IMPORTS-UNCLASSIFIED", "low", "gap", "cycles",
                       "every import edge of this language is unclassified",
                       {"edges": total}, ext)
-        if c.get("rejected", 0) > max(5, total * 0.05):
-            a.finding("IMPORTS-REJECTED", "medium", "bug", "cycles",
-                      "over 5% of this language's import edges are rejected as "
-                      "contradicted by the source", dict(c), ext)
 
     # package_apis: files that import something external, and what the extractor saw.
     apis: dict[str, dict[str, int]] = {}
@@ -1504,8 +1496,6 @@ def audit_repo(a: Audit, repo: dict[str, Any], root: Path, opts: argparse.Namesp
                   after[1][:200])
     if not opts.skip_mutating and on("freshness", "diff", "prune", "build", "set_labels"):
         check_sandbox(a, sub, repo_dir, opts.keep_sandbox)
-    a.call("add", url="ftp://example.invalid/x", expect_error=True)
-    a.status("add", "skipped")
     row = a.matrix[a.repo]
     print(f"{repo['key']:18} nodes={len(nodes):5} "
           + " ".join(f"{t}={st}" for t, st in sorted(row.items()) if st not in ("ok",)))
